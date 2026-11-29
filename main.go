@@ -2,9 +2,11 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 )
 
 type Job struct {
@@ -65,7 +67,11 @@ func runWorker() error {
 			continue
 		}
 
-		fmt.Println(estimateCost(job))
+		cost, err := processJob(context.Background(), job)
+		if err != nil {
+			return fmt.Errorf("process job: %w", err)
+		}
+		fmt.Println(cost)
 	}
 
 	if err := scanner.Err(); err != nil {
@@ -73,4 +79,16 @@ func runWorker() error {
 	}
 
 	return nil
+}
+
+func processJob(ctx context.Context, job Job) (int, error) {
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+
+	select {
+	case <-timer.C:
+		return estimateCost(job), nil
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
 }
