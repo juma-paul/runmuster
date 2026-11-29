@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"os"
 	"strconv"
@@ -34,6 +35,14 @@ func parseJob(args []string) (Job, error) {
 }
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "worker" {
+		if err := runWorker(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	job, err := parseJob(os.Args[1:])
 
 	if err != nil {
@@ -43,4 +52,25 @@ func main() {
 
 	cost := estimateCost(job)
 	fmt.Println(cost)
+}
+
+func runWorker() error {
+	fmt.Fprintf(os.Stderr, "worker started: pid=%d\n", os.Getpid())
+
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		job, err := parseJob([]string{scanner.Text()})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			continue
+		}
+
+		fmt.Println(estimateCost(job))
+	}
+
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read jobs from stdin: %w", err)
+	}
+
+	return nil
 }
