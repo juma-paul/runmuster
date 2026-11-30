@@ -5,7 +5,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -57,28 +59,63 @@ func main() {
 }
 
 func runWorker() error {
+	shutdown, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
+	defer stop()
+
 	fmt.Fprintf(os.Stderr, "worker started: pid=%d\n", os.Getpid())
 
-	scanner := bufio.NewScanner(os.Stdin)
-	for scanner.Scan() {
-		job, err := parseJob([]string{scanner.Text()})
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			continue
+	lines := make(chan string)
+	scanResult := make(chan error, 1)
+
+	go func() {
+		var scanErr error
+		defer close(lines)
+		defer func() {
+			scanResult <- scanErr
+		}()
+
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-shutdown.Done():
+				return
+			}
 		}
+		scanErr = scanner.Err()
+	}()
 
-		cost, err := processJob(context.Background(), job)
-		if err != nil {
-			return fmt.Errorf("process job: %w", err)
+	for {
+		select {
+		case <-shutdown.Done():
+			fmt.Fprintln(os.Stderr, "shutdown requested")
+			return nil
+		case line, ok := <-lines:
+			if shutdown.Err() != nil {
+				fmt.Fprintln(os.Stderr, "shutdown requested")
+				return nil
+			}
+
+			if !ok {
+				if err := <-scanResult; err != nil {
+					return fmt.Errorf("read jobs from stdin: %w", err)
+				}
+				return nil
+			}
+
+			job, err := parseJob([]string{line})
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				continue
+			}
+
+			cost, err := processJob(context.Background(), job)
+			if err != nil {
+				return fmt.Errorf("process job: %w", err)
+			}
+			fmt.Println(cost)
 		}
-		fmt.Println(cost)
 	}
-
-	if err := scanner.Err(); err != nil {
-		return fmt.Errorf("read jobs from stdin: %w", err)
-	}
-
-	return nil
 }
 
 func processJob(ctx context.Context, job Job) (int, error) {
