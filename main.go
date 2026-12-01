@@ -109,7 +109,38 @@ func runWorker() error {
 				continue
 			}
 
-			cost, err := processJob(context.Background(), job)
+			type jobResult struct {
+				cost int
+				err  error
+			}
+
+			result := make(chan jobResult, 1)
+			jobCtx, cancelJob := context.WithCancel(context.Background())
+
+			go func() {
+				cost, err := processJob(jobCtx, job)
+				result <- jobResult{cost: cost, err: err}
+			}()
+
+			var finished jobResult
+
+			select {
+			case finished = <-result:
+			case <-shutdown.Done():
+				fmt.Fprintln(os.Stderr, "shutdown requested; waiting for active job")
+
+				select {
+				case finished = <-result:
+				case <-time.After(3 * time.Second):
+					fmt.Fprintln(os.Stderr, "drain budget expired; cancelling active job")
+					cancelJob()
+					<-result
+					return nil
+				}
+			}
+			cancelJob()
+			cost, err := finished.cost, finished.err
+
 			if err != nil {
 				return fmt.Errorf("process job: %w", err)
 			}
